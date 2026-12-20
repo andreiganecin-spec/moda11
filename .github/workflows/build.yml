@@ -1,0 +1,1039 @@
+pluginManagement {
+    repositories {
+        maven { url = 'https://maven.fabricmc.net/' }
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+rootProject.name = 'steel-companions'
+
+name: Build Fabric mod
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build mod
+        run: gradle --no-daemon clean build
+
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: steel-companions-minecraft-1.20.1
+          path: build/libs/steel-companions-0.1.0.jar
+          if-no-files-found: error
+          retention-days: 30
+
+{
+  "variants": {
+    "": { "model": "steelcompanions:block/charging_station" }
+  }
+}
+
+{
+  "parent": "steelcompanions:block/charging_station"
+}
+
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "steelcompanions:item/robot_core"
+  }
+}
+
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "steelcompanions:block/charging_station"
+  }
+}
+
+{
+  "item.steelcompanions.robot_core": "Ядро робота",
+  "block.steelcompanions.charging_station": "Зарядная станция",
+  "entity.steelcompanions.atom_robot": "Робот-компаньон АТОМ",
+  "key.steelcompanions.open_robot_menu": "Открыть меню робота",
+  "category.steelcompanions": "Steel Companions"
+}
+
+{
+  "item.steelcompanions.robot_core": "Robot Core",
+  "block.steelcompanions.charging_station": "Charging Station",
+  "entity.steelcompanions.atom_robot": "ATOM Companion Robot",
+  "key.steelcompanions.open_robot_menu": "Open robot menu",
+  "category.steelcompanions": "Steel Companions"
+}
+
+{
+  "schemaVersion": 1,
+  "id": "steelcompanions",
+  "version": "${version}",
+  "name": "Steel Companions",
+  "description": "Механические компаньоны, добыча ресурсов и зарядные станции.",
+  "authors": ["Steel Companions Team"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["ru.steelcompanions.SteelCompanions"],
+    "client": ["ru.steelcompanions.SteelCompanionsClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.14.21",
+    "minecraft": "~1.20.1",
+    "java": ">=17",
+    "fabric-api": "*"
+  }
+}
+
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["IRI", "ICI", "III"],
+  "key": {
+    "I": { "item": "minecraft:iron_ingot" },
+    "R": { "item": "minecraft:redstone" },
+    "C": { "item": "minecraft:copper_ingot" }
+  },
+  "result": { "item": "steelcompanions:charging_station", "count": 1 }
+}
+
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["IRI", "RCR", "IRI"],
+  "key": {
+    "I": { "item": "minecraft:iron_ingot" },
+    "R": { "item": "minecraft:redstone" },
+    "C": { "item": "minecraft:copper_ingot" }
+  },
+  "result": { "item": "steelcompanions:robot_core", "count": 1 }
+}
+
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "steelcompanions:charging_station"
+        }
+      ],
+      "conditions": [
+        { "condition": "minecraft:survives_explosion" }
+      ]
+    }
+  ]
+}
+
+package ru.steelcompanions;
+
+import net.fabricmc.api.ModInitializer;
+import net.minecraft.util.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class SteelCompanions implements ModInitializer {
+    public static final String MOD_ID = "steelcompanions";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    public static Identifier id(String path) {
+        return new Identifier(MOD_ID, path);
+    }
+
+    @Override
+    public void onInitialize() {
+        ModBlocks.register();
+        ModEntities.register();
+        ModItems.register();
+        RobotNetworking.register();
+        LOGGER.info("Steel Companions загружен. Система АТОМ готова к работе.");
+    }
+}
+
+package ru.steelcompanions;
+
+import net.minecraft.client.model.ModelData;
+import net.minecraft.client.model.ModelPart;
+import net.minecraft.client.model.ModelPartBuilder;
+import net.minecraft.client.model.ModelPartData;
+import net.minecraft.client.model.ModelTransform;
+import net.minecraft.client.model.TexturedModelData;
+import net.minecraft.client.render.entity.model.EntityModel;
+import net.minecraft.client.render.entity.model.EntityModelLayer;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.MathHelper;
+
+public class RobotModel extends EntityModel<RobotEntity> {
+    public static final EntityModelLayer ROBOT_LAYER = new EntityModelLayer(
+            new Identifier(SteelCompanions.MOD_ID, "atom_robot"), "main");
+
+    private final ModelPart root;
+    private final ModelPart head;
+    private final ModelPart leftArm;
+    private final ModelPart rightArm;
+    private final ModelPart leftLeg;
+    private final ModelPart rightLeg;
+
+    public RobotModel(ModelPart root) {
+        this.root = root;
+        this.head = root.getChild("head");
+        this.leftArm = root.getChild("left_arm");
+        this.rightArm = root.getChild("right_arm");
+        this.leftLeg = root.getChild("left_leg");
+        this.rightLeg = root.getChild("right_leg");
+    }
+
+    public static TexturedModelData getTexturedModelData() {
+        ModelData data = new ModelData();
+        ModelPartData root = data.getRoot();
+        root.addChild("body", ModelPartBuilder.create().uv(16, 16)
+                .cuboid(-4.0f, -8.0f, -2.0f, 8.0f, 10.0f, 4.0f), ModelTransform.pivot(0.0f, 12.0f, 0.0f));
+        root.addChild("head", ModelPartBuilder.create().uv(0, 0)
+                .cuboid(-3.5f, -7.0f, -3.0f, 7.0f, 7.0f, 6.0f), ModelTransform.pivot(0.0f, 4.0f, 0.0f));
+        root.addChild("left_arm", ModelPartBuilder.create().uv(0, 16)
+                .cuboid(-2.0f, -1.0f, -2.0f, 4.0f, 9.0f, 4.0f), ModelTransform.pivot(5.0f, 6.0f, 0.0f));
+        root.addChild("right_arm", ModelPartBuilder.create().uv(0, 29)
+                .cuboid(-2.0f, -1.0f, -2.0f, 4.0f, 9.0f, 4.0f), ModelTransform.pivot(-5.0f, 6.0f, 0.0f));
+        root.addChild("left_leg", ModelPartBuilder.create().uv(40, 16)
+                .cuboid(-2.0f, 0.0f, -2.0f, 4.0f, 10.0f, 4.0f), ModelTransform.pivot(2.0f, 14.0f, 0.0f));
+        root.addChild("right_leg", ModelPartBuilder.create().uv(40, 31)
+                .cuboid(-2.0f, 0.0f, -2.0f, 4.0f, 10.0f, 4.0f), ModelTransform.pivot(-2.0f, 14.0f, 0.0f));
+        return TexturedModelData.of(data, 64, 64);
+    }
+
+    @Override
+    public void setAngles(RobotEntity entity, float limbAngle, float limbDistance, float animationProgress,
+                          float headYaw, float headPitch) {
+        head.yaw = headYaw * MathHelper.RADIANS_PER_DEGREE;
+        head.pitch = headPitch * MathHelper.RADIANS_PER_DEGREE;
+        float stride = MathHelper.cos(limbAngle * 0.6662f) * 1.25f * limbDistance;
+        leftArm.pitch = stride * 0.65f + 0.04f * MathHelper.sin(animationProgress * 0.08f);
+        rightArm.pitch = -stride * 0.65f - 0.04f * MathHelper.sin(animationProgress * 0.08f);
+        leftLeg.pitch = -stride;
+        rightLeg.pitch = stride;
+        leftArm.roll = 0.035f * MathHelper.sin(animationProgress * 0.06f);
+        rightArm.roll = -leftArm.roll;
+    }
+
+    @Override
+    public void render(MatrixStack matrices, VertexConsumer vertices, int light, int overlay,
+                       float red, float green, float blue, float alpha) {
+        root.render(matrices, vertices, light, overlay, red, green, blue, alpha);
+    }
+}
+
+package ru.steelcompanions;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.Entity;
+import net.minecraft.util.hit.EntityHitResult;
+import org.lwjgl.glfw.GLFW;
+
+public class SteelCompanionsClient implements ClientModInitializer {
+    private static KeyBinding openRobotMenu;
+
+    @Override
+    public void onInitializeClient() {
+        EntityModelLayerRegistry.registerModelLayer(RobotModel.ROBOT_LAYER, RobotModel::getTexturedModelData);
+        EntityRendererRegistry.register(ModEntities.ATOM_ROBOT, RobotRenderer::new);
+
+        openRobotMenu = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.steelcompanions.open_robot_menu",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_R,
+                "category.steelcompanions"
+        ));
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (openRobotMenu.wasPressed()) {
+                if (client.player == null || client.world == null) continue;
+                if (!(client.crosshairTarget instanceof EntityHitResult hit)) continue;
+                Entity entity = hit.getEntity();
+                if (entity instanceof RobotEntity robot && robot.isOwnedBy(client.player)) {
+                    client.setScreen(new RobotScreen(robot));
+                }
+            }
+        });
+    }
+
+    public static void sendCommand(RobotEntity robot, String command) {
+        ClientPlayNetworking.send(RobotNetworking.COMMAND_PACKET,
+                RobotNetworking.createCommandPacket(robot.getId(), command));
+    }
+}
+
+package ru.steelcompanions;
+
+import net.minecraft.entity.SpawnReason;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.Hand;
+import net.minecraft.util.TypedActionResult;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.world.World;
+
+public class RobotCoreItem extends Item {
+    public RobotCoreItem(Settings settings) {
+        super(settings);
+    }
+
+    @Override
+    public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
+        ItemStack stack = user.getStackInHand(hand);
+        if (!world.isClient && world instanceof ServerWorld serverWorld) {
+            float yaw = user.getYaw();
+            double x = user.getX() - MathHelper.sin(yaw * MathHelper.RADIANS_PER_DEGREE) * 1.35;
+            double z = user.getZ() + MathHelper.cos(yaw * MathHelper.RADIANS_PER_DEGREE) * 1.35;
+            BlockPos spawnPos = BlockPos.ofFloored(x, user.getY(), z);
+            RobotEntity robot = ModEntities.ATOM_ROBOT.spawn(serverWorld, spawnPos, SpawnReason.TRIGGERED);
+            if (robot != null) {
+                robot.setOwner(user.getUuid());
+                robot.setYaw(yaw);
+                if (!user.getAbilities().creativeMode) stack.decrement(1);
+            }
+        }
+        return TypedActionResult.success(stack, world.isClient);
+    }
+}
+
+package ru.steelcompanions;
+
+import net.minecraft.block.AbstractBlock;
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
+import net.minecraft.item.BlockItem;
+import net.minecraft.item.Item;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.Registry;
+
+public final class ModBlocks {
+    public static final Block CHARGING_STATION = new Block(
+            AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3.5f).requiresTool()
+    );
+
+    private ModBlocks() {}
+
+    public static void register() {
+        Registry.register(Registries.BLOCK, SteelCompanions.id("charging_station"), CHARGING_STATION);
+        Registry.register(Registries.ITEM, SteelCompanions.id("charging_station"),
+                new BlockItem(CHARGING_STATION, new Item.Settings()));
+    }
+}
+
+package ru.steelcompanions;
+
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.ai.goal.LookAroundGoal;
+import net.minecraft.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.entity.ai.goal.SwimGoal;
+import net.minecraft.entity.attribute.DefaultAttributeContainer;
+import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.mob.PathAwareEntity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.data.DataTracker;
+import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.data.TrackedDataHandlerRegistry;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.inventory.SimpleInventory;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtList;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.world.World;
+
+import java.util.Comparator;
+import java.util.UUID;
+
+public class RobotEntity extends PathAwareEntity {
+    private static final TrackedData<String> OWNER_ID = DataTracker.registerData(RobotEntity.class, TrackedDataHandlerRegistry.STRING);
+    private static final TrackedData<Integer> MODE_ID = DataTracker.registerData(RobotEntity.class, TrackedDataHandlerRegistry.INTEGER);
+    private static final TrackedData<Integer> ENERGY = DataTracker.registerData(RobotEntity.class, TrackedDataHandlerRegistry.INTEGER);
+
+    private final SimpleInventory cargo = new SimpleInventory(18);
+    private BlockPos miningTarget;
+    private int miningProgress;
+
+    public RobotEntity(EntityType<? extends PathAwareEntity> type, World world) {
+        super(type, world);
+        this.experiencePoints = 0;
+    }
+
+    public static DefaultAttributeContainer.Builder createAttributes() {
+        return PathAwareEntity.createMobAttributes()
+                .add(EntityAttributes.GENERIC_MAX_HEALTH, 36.0)
+                .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.29)
+                .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 6.0)
+                .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 24.0)
+                .add(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE, 0.65);
+    }
+
+    @Override
+    protected void initGoals() {
+        this.goalSelector.add(0, new SwimGoal(this));
+        this.goalSelector.add(2, new MeleeAttackGoal(this, 1.15, true));
+        this.goalSelector.add(7, new LookAroundGoal(this));
+    }
+
+    @Override
+    protected void initDataTracker() {
+        super.initDataTracker();
+        this.dataTracker.startTracking(OWNER_ID, "");
+        this.dataTracker.startTracking(MODE_ID, RobotMode.FOLLOW.ordinal());
+        this.dataTracker.startTracking(ENERGY, 1000);
+    }
+
+    public void setOwner(UUID owner) {
+        this.dataTracker.set(OWNER_ID, owner == null ? "" : owner.toString());
+    }
+
+    public UUID getOwnerUuid() {
+        String value = this.dataTracker.get(OWNER_ID);
+        if (value == null || value.isEmpty()) return null;
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    public boolean isOwnedBy(PlayerEntity player) {
+        UUID owner = getOwnerUuid();
+        return owner != null && owner.equals(player.getUuid());
+    }
+
+    public RobotMode getMode() {
+        return RobotMode.fromId(this.dataTracker.get(MODE_ID));
+    }
+
+    public void setMode(RobotMode mode) {
+        this.dataTracker.set(MODE_ID, mode.ordinal());
+        this.miningTarget = null;
+        this.miningProgress = 0;
+        if (mode == RobotMode.STAY) this.getNavigation().stop();
+    }
+
+    public int getEnergy() {
+        return this.dataTracker.get(ENERGY);
+    }
+
+    private void setEnergy(int value) {
+        this.dataTracker.set(ENERGY, MathHelper.clamp(value, 0, 1000));
+    }
+
+    public SimpleInventory getCargo() {
+        return cargo;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.getWorld().isClient) return;
+
+        if (this.age % 1200 == 0 && getEnergy() > 0) setEnergy(getEnergy() - 1);
+        if (this.age % 10 == 0) {
+            chargeAtNearbyStation();
+            collectNearbyItems();
+            updateBehaviour();
+        }
+    }
+
+    private void updateBehaviour() {
+        PlayerEntity owner = getOwner();
+        if (owner == null || !owner.isAlive()) {
+            this.getNavigation().stop();
+            return;
+        }
+
+        RobotMode mode = getMode();
+        if (mode == RobotMode.STAY) {
+            this.getNavigation().stop();
+            this.setTarget(null);
+            return;
+        }
+
+        if (mode == RobotMode.GUARD) {
+            HostileEntity threat = this.getWorld().getEntitiesByClass(
+                    HostileEntity.class,
+                    owner.getBoundingBox().expand(10.0),
+                    mob -> mob.isAlive() && !mob.isSpectator()
+            ).stream().min(Comparator.comparingDouble(this::squaredDistanceTo)).orElse(null);
+            if (threat != null && getEnergy() > 0) {
+                this.setTarget(threat);
+                this.getNavigation().startMovingTo(threat, 1.18);
+            } else {
+                this.setTarget(null);
+                followOwner(owner, 3.2, 1.12);
+            }
+            return;
+        }
+
+        this.setTarget(null);
+        if (mode == RobotMode.MINE) {
+            if (getEnergy() <= 0) {
+                this.getNavigation().stop();
+                return;
+            }
+            mineNearbyOre(owner);
+            return;
+        }
+
+        // FOLLOW and RETURN both move back to the owner. RETURN also tries to hand over cargo.
+        followOwner(owner, mode == RobotMode.RETURN ? 1.8 : 3.0, mode == RobotMode.RETURN ? 1.2 : 1.08);
+        if (mode == RobotMode.RETURN && this.squaredDistanceTo(owner) < 9.0) {
+            transferCargoTo(owner);
+        }
+    }
+
+    private PlayerEntity getOwner() {
+        UUID id = getOwnerUuid();
+        if (id == null) return null;
+        for (PlayerEntity player : this.getWorld().getPlayers()) {
+            if (player.getUuid().equals(id)) return player;
+        }
+        return null;
+    }
+
+    private void followOwner(PlayerEntity owner, double stopDistance, double speed) {
+        double distance = this.squaredDistanceTo(owner);
+        if (distance > 22.0 * 22.0) {
+            this.getNavigation().startMovingTo(owner, speed + 0.15);
+        } else if (distance > stopDistance * stopDistance) {
+            this.getNavigation().startMovingTo(owner, speed);
+        } else {
+            this.getNavigation().stop();
+        }
+        this.getLookControl().lookAt(owner, 25.0f, 35.0f);
+    }
+
+    private void mineNearbyOre(PlayerEntity owner) {
+        if (miningTarget == null || this.getWorld().getBlockState(miningTarget).isAir()) {
+            miningTarget = findNearestOre();
+            miningProgress = 0;
+        }
+        if (miningTarget == null) {
+            followOwner(owner, 4.0, 0.9);
+            return;
+        }
+
+        double distance = this.squaredDistanceTo(miningTarget.getX() + 0.5, miningTarget.getY() + 0.5, miningTarget.getZ() + 0.5);
+        if (distance > 3.5 * 3.5) {
+            this.getNavigation().startMovingTo(miningTarget.getX() + 0.5, miningTarget.getY(), miningTarget.getZ() + 0.5, 1.0);
+            return;
+        }
+
+        this.getNavigation().stop();
+        this.getLookControl().lookAt(miningTarget.getX() + 0.5, miningTarget.getY() + 0.5, miningTarget.getZ() + 0.5, 30.0f, 30.0f);
+        miningProgress++;
+        if (miningProgress < 3) return;
+
+        BlockState state = this.getWorld().getBlockState(miningTarget);
+        ItemStack resource = resourceFor(state.getBlock());
+        if (resource.isEmpty()) {
+            miningTarget = null;
+            return;
+        }
+        if (!canStoreCompletely(resource)) return;
+        cargo.addStack(resource);
+
+        this.getWorld().setBlockState(miningTarget, Blocks.AIR.getDefaultState(), Block.NOTIFY_ALL);
+        setEnergy(getEnergy() - 12);
+        miningTarget = null;
+        miningProgress = 0;
+    }
+
+
+    private boolean canStoreCompletely(ItemStack incoming) {
+        int remaining = incoming.getCount();
+        for (int slot = 0; slot < cargo.size(); slot++) {
+            ItemStack existing = cargo.getStack(slot);
+            int limit = Math.min(cargo.getMaxCountPerStack(), incoming.getMaxCount());
+            if (existing.isEmpty()) {
+                remaining -= limit;
+            } else if (ItemStack.canCombine(existing, incoming)) {
+                remaining -= Math.max(0, Math.min(limit, existing.getMaxCount()) - existing.getCount());
+            }
+            if (remaining <= 0) return true;
+        }
+        return false;
+    }
+
+    private BlockPos findNearestOre() {
+        BlockPos origin = this.getBlockPos();
+        BlockPos closest = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (BlockPos pos : BlockPos.iterate(origin.add(-8, -4, -8), origin.add(8, 4, 8))) {
+            BlockState state = this.getWorld().getBlockState(pos);
+            if (!isSupportedOre(state.getBlock())) continue;
+            double distance = this.squaredDistanceTo(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+            if (distance < bestDistance) {
+                closest = pos.toImmutable();
+                bestDistance = distance;
+            }
+        }
+        return closest;
+    }
+
+    private boolean isSupportedOre(Block block) {
+        return block == Blocks.COAL_ORE || block == Blocks.DEEPSLATE_COAL_ORE
+                || block == Blocks.IRON_ORE || block == Blocks.DEEPSLATE_IRON_ORE
+                || block == Blocks.COPPER_ORE || block == Blocks.DEEPSLATE_COPPER_ORE
+                || block == Blocks.GOLD_ORE || block == Blocks.DEEPSLATE_GOLD_ORE
+                || block == Blocks.REDSTONE_ORE || block == Blocks.DEEPSLATE_REDSTONE_ORE
+                || block == Blocks.LAPIS_ORE || block == Blocks.DEEPSLATE_LAPIS_ORE
+                || block == Blocks.DIAMOND_ORE || block == Blocks.DEEPSLATE_DIAMOND_ORE
+                || block == Blocks.EMERALD_ORE || block == Blocks.DEEPSLATE_EMERALD_ORE;
+    }
+
+    private ItemStack resourceFor(Block block) {
+        if (block == Blocks.COAL_ORE || block == Blocks.DEEPSLATE_COAL_ORE) return new ItemStack(Items.COAL);
+        if (block == Blocks.IRON_ORE || block == Blocks.DEEPSLATE_IRON_ORE) return new ItemStack(Items.RAW_IRON);
+        if (block == Blocks.COPPER_ORE || block == Blocks.DEEPSLATE_COPPER_ORE) return new ItemStack(Items.RAW_COPPER, 2);
+        if (block == Blocks.GOLD_ORE || block == Blocks.DEEPSLATE_GOLD_ORE) return new ItemStack(Items.RAW_GOLD);
+        if (block == Blocks.REDSTONE_ORE || block == Blocks.DEEPSLATE_REDSTONE_ORE) return new ItemStack(Items.REDSTONE, 4);
+        if (block == Blocks.LAPIS_ORE || block == Blocks.DEEPSLATE_LAPIS_ORE) return new ItemStack(Items.LAPIS_LAZULI, 4);
+        if (block == Blocks.DIAMOND_ORE || block == Blocks.DEEPSLATE_DIAMOND_ORE) return new ItemStack(Items.DIAMOND);
+        if (block == Blocks.EMERALD_ORE || block == Blocks.DEEPSLATE_EMERALD_ORE) return new ItemStack(Items.EMERALD);
+        return ItemStack.EMPTY;
+    }
+
+    private void chargeAtNearbyStation() {
+        if (getEnergy() >= 1000) return;
+        BlockPos origin = this.getBlockPos();
+        for (int x = -2; x <= 2; x++) {
+            for (int y = -1; y <= 2; y++) {
+                for (int z = -2; z <= 2; z++) {
+                    if (this.getWorld().getBlockState(origin.add(x, y, z)).isOf(ModBlocks.CHARGING_STATION)) {
+                        setEnergy(getEnergy() + 25);
+                        this.getNavigation().stop();
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private void collectNearbyItems() {
+        Box area = this.getBoundingBox().expand(1.6);
+        for (net.minecraft.entity.ItemEntity itemEntity : this.getWorld().getEntitiesByClass(
+                net.minecraft.entity.ItemEntity.class, area, item -> item.isAlive())) {
+            ItemStack remainder = cargo.addStack(itemEntity.getStack().copy());
+            if (remainder.isEmpty()) itemEntity.discard();
+            else itemEntity.setStack(remainder);
+        }
+    }
+
+    public void transferCargoTo(PlayerEntity player) {
+        for (int slot = 0; slot < cargo.size(); slot++) {
+            ItemStack stored = cargo.getStack(slot);
+            if (stored.isEmpty()) continue;
+            ItemStack copy = stored.copy();
+            player.getInventory().insertStack(copy);
+            cargo.setStack(slot, copy);
+        }
+    }
+
+    @Override
+    public boolean tryAttack(Entity target) {
+        if (getEnergy() < 4) return false;
+        boolean hit = super.tryAttack(target);
+        if (hit) setEnergy(getEnergy() - 4);
+        return hit;
+    }
+
+    @Override
+    protected void writeCustomDataToNbt(NbtCompound nbt) {
+        super.writeCustomDataToNbt(nbt);
+        UUID owner = getOwnerUuid();
+        if (owner != null) nbt.putUuid("Owner", owner);
+        nbt.putInt("RobotMode", getMode().ordinal());
+        nbt.putInt("Energy", getEnergy());
+        NbtList items = new NbtList();
+        for (int i = 0; i < cargo.size(); i++) {
+            ItemStack stack = cargo.getStack(i);
+            if (stack.isEmpty()) continue;
+            NbtCompound entry = new NbtCompound();
+            entry.putByte("Slot", (byte) i);
+            stack.writeNbt(entry);
+            items.add(entry);
+        }
+        nbt.put("Cargo", items);
+    }
+
+    @Override
+    protected void readCustomDataFromNbt(NbtCompound nbt) {
+        super.readCustomDataFromNbt(nbt);
+        setOwner(nbt.containsUuid("Owner") ? nbt.getUuid("Owner") : null);
+        setMode(RobotMode.fromId(nbt.getInt("RobotMode")));
+        setEnergy(nbt.contains("Energy") ? nbt.getInt("Energy") : 1000);
+        cargo.clear();
+        NbtList items = nbt.getList("Cargo", 10);
+        for (int i = 0; i < items.size(); i++) {
+            NbtCompound entry = items.getCompound(i);
+            int slot = entry.getByte("Slot") & 255;
+            if (slot < cargo.size()) cargo.setStack(slot, ItemStack.fromNbt(entry));
+        }
+    }
+
+    @Override
+    public boolean cannotDespawn() {
+        return true;
+    }
+}
+
+package ru.steelcompanions;
+
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.network.PacketByteBuf;
+import net.minecraft.util.Identifier;
+
+public final class RobotNetworking {
+    public static final Identifier COMMAND_PACKET = SteelCompanions.id("robot_command");
+
+    private RobotNetworking() {}
+
+    public static void register() {
+        ServerPlayNetworking.registerGlobalReceiver(COMMAND_PACKET,
+                (server, player, handler, buf, responseSender) -> {
+                    int entityId = buf.readVarInt();
+                    String command = buf.readString(16);
+                    server.execute(() -> {
+                        Entity entity = player.getWorld().getEntityById(entityId);
+                        if (!(entity instanceof RobotEntity robot) || !robot.isOwnedBy(player)) return;
+                        if ("collect".equals(command)) {
+                            robot.transferCargoTo(player);
+                        } else {
+                            robot.setMode(RobotMode.fromCommand(command));
+                        }
+                    });
+                });
+    }
+
+    public static PacketByteBuf createCommandPacket(int entityId, String command) {
+        PacketByteBuf buf = PacketByteBufs.create();
+        buf.writeVarInt(entityId);
+        buf.writeString(command, 16);
+        return buf;
+    }
+}
+
+package ru.steelcompanions;
+
+import java.util.Locale;
+
+public enum RobotMode {
+    FOLLOW("Следование"),
+    GUARD("Охрана"),
+    MINE("Добыча"),
+    STAY("Ожидание"),
+    RETURN("Возвращение");
+
+    private final String displayName;
+
+    RobotMode(String displayName) {
+        this.displayName = displayName;
+    }
+
+    public String getDisplayName() {
+        return displayName;
+    }
+
+    public static RobotMode fromId(int id) {
+        RobotMode[] modes = values();
+        return modes[Math.floorMod(id, modes.length)];
+    }
+
+    public static RobotMode fromCommand(String command) {
+        if (command == null) return FOLLOW;
+        try {
+            return valueOf(command.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            return FOLLOW;
+        }
+    }
+}
+
+package ru.steelcompanions;
+
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemGroups;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.Registry;
+
+public final class ModItems {
+    public static final Item ROBOT_CORE = Registry.register(
+            Registries.ITEM,
+            SteelCompanions.id("robot_core"),
+            new RobotCoreItem(new Item.Settings().maxCount(1))
+    );
+
+    private ModItems() {}
+
+    public static void register() {
+        ItemGroupEvents.modifyEntriesEvent(ItemGroups.INGREDIENTS).register(entries -> entries.add(ROBOT_CORE));
+        ItemGroupEvents.modifyEntriesEvent(ItemGroups.REDSTONE).register(entries -> entries.add(ModBlocks.CHARGING_STATION));
+    }
+}
+
+package ru.steelcompanions;
+
+import net.fabricmc.fabric.api.object.builder.v1.entity.FabricEntityTypeBuilder;
+import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
+import net.minecraft.entity.EntityDimensions;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.SpawnGroup;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.Registry;
+
+public final class ModEntities {
+    public static final EntityType<RobotEntity> ATOM_ROBOT = Registry.register(
+            Registries.ENTITY_TYPE,
+            SteelCompanions.id("atom_robot"),
+            FabricEntityTypeBuilder.<RobotEntity>create(SpawnGroup.CREATURE, RobotEntity::new)
+                    .dimensions(EntityDimensions.fixed(0.78f, 1.88f))
+                    .trackRangeBlocks(12)
+                    .trackedUpdateRate(3)
+                    .build()
+    );
+
+    private ModEntities() {}
+
+    public static void register() {
+        FabricDefaultAttributeRegistry.register(ATOM_ROBOT, RobotEntity.createAttributes());
+    }
+}
+
+package ru.steelcompanions;
+
+import net.minecraft.client.render.entity.EntityRendererFactory;
+import net.minecraft.client.render.entity.MobEntityRenderer;
+import net.minecraft.util.Identifier;
+
+public class RobotRenderer extends MobEntityRenderer<RobotEntity, RobotModel> {
+    private static final Identifier TEXTURE = SteelCompanions.id("textures/entity/atom_robot.png");
+
+    public RobotRenderer(EntityRendererFactory.Context context) {
+        super(context, new RobotModel(context.getPart(RobotModel.ROBOT_LAYER)), 0.42f);
+    }
+
+    @Override
+    public Identifier getTexture(RobotEntity entity) {
+        return TEXTURE;
+    }
+}
+
+package ru.steelcompanions;
+
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.text.Text;
+
+public class RobotScreen extends Screen {
+    private final RobotEntity robot;
+    private int panelX;
+    private int panelY;
+
+    public RobotScreen(RobotEntity robot) {
+        super(Text.literal("ATOM CONTROL"));
+        this.robot = robot;
+    }
+
+    @Override
+    protected void init() {
+        panelX = (this.width - 236) / 2;
+        panelY = (this.height - 164) / 2;
+        int left = panelX + 10;
+        int top = panelY + 68;
+        int buttonWidth = 68;
+        int gap = 6;
+
+        addDrawableChild(button("Следовать", left, top, buttonWidth, "FOLLOW"));
+        addDrawableChild(button("Охрана", left + buttonWidth + gap, top, buttonWidth, "GUARD"));
+        addDrawableChild(button("Добыча", left + (buttonWidth + gap) * 2, top, buttonWidth, "MINE"));
+        addDrawableChild(button("Ждать", left, top + 28, buttonWidth, "STAY"));
+        addDrawableChild(button("Вернуться", left + buttonWidth + gap, top + 28, buttonWidth, "RETURN"));
+        addDrawableChild(ButtonWidget.builder(Text.literal("Забрать ресурсы"), button -> send("collect"))
+                .dimensions(left, top + 61, 216, 20).build());
+    }
+
+    private ButtonWidget button(String label, int x, int y, int width, String command) {
+        return ButtonWidget.builder(Text.literal(label), button -> send(command))
+                .dimensions(x, y, width, 20).build();
+    }
+
+    private void send(String command) {
+        SteelCompanionsClient.sendCommand(robot, command);
+    }
+
+    @Override
+    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        renderBackground(context);
+        context.fill(panelX, panelY, panelX + 236, panelY + 164, 0xEE10191F);
+        context.fill(panelX, panelY, panelX + 236, panelY + 2, 0xFF42C6D5);
+        context.fill(panelX + 8, panelY + 8, panelX + 228, panelY + 54, 0xFF1D2A31);
+        context.drawText(this.textRenderer, Text.literal("ATOM  //  UNIT 001"), panelX + 15, panelY + 13, 0xFFDBF5F5, false);
+        context.drawText(this.textRenderer, Text.literal("РЕЖИМ: " + robot.getMode().getDisplayName()), panelX + 15, panelY + 29, 0xFFB8C8CC, false);
+        context.drawText(this.textRenderer, Text.literal("ЭНЕРГИЯ: " + robot.getEnergy() + " / 1000"), panelX + 15, panelY + 42, 0xFF66D8D2, false);
+        super.render(context, mouseX, mouseY, delta);
+    }
+
+    @Override
+    public boolean shouldPause() {
+        return false;
+    }
+}
+
+.gradle/
+build/
+run/
+.idea/
+*.iml
+.DS_Store
+
+plugins {
+    id 'fabric-loom' version '1.6.12'
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+org.gradle.jvmargs=-Xmx2G -XX:MaxMetaspaceSize=512m
+org.gradle.parallel=true
+org.gradle.caching=true
+
+minecraft_version=1.20.1
+yarn_mappings=1.20.1+build.10
+loader_version=0.15.11
+fabric_version=0.92.2+1.20.1
+
+mod_version=0.1.0
+maven_group=ru.steelcompanions
+archives_base_name=steel-companions
+
+# Steel Companions — Fabric 1.20.1
+
+Первый прототип мода с роботом-компаньоном АТОМ.
+
+## Требования
+
+- Minecraft 1.20.1
+- Fabric Loader 0.15.11 или новее совместимой ветки
+- Fabric API 0.92.2+1.20.1
+- Java 17
+
+## Возможности прототипа
+
+- Предмет **«Ядро робота»** создаёт личного робота-компаньона.
+- 3D-модель робота и отдельная текстура в индустриальном металлическом стиле.
+- Плавная базовая анимация ходьбы, покачивания рук и поворота головы.
+- Режимы: следование, охрана, добыча, ожидание и возвращение.
+- Робот добывает уголь, железо, медь, золото, редстоун, лазурит, алмазы и изумруды в радиусе поиска и хранит добычу во внутреннем инвентаре.
+- Команда «Забрать ресурсы» переносит содержимое робота игроку.
+- Зарядная станция восстанавливает энергию робота, когда он находится рядом.
+- Минималистичное окно команд открывается клавишей **R**, когда игрок смотрит на своего робота.
+- GitHub Actions собирает JAR и публикует его как workflow artifact.
+
+## Сборка локально
+
+Установи JDK 17 и Gradle 8.7, затем выполни:
+
+```bash
+gradle --no-daemon clean build
+```
+
+Готовый файл появится в `build/libs/steel-companions-0.1.0.jar`.
+
+## Сборка через GitHub Actions
+
+После отправки проекта в ветку `main` открой вкладку **Actions**, выбери запуск **Build Fabric mod** и скачай artifact `steel-companions-minecraft-1.20.1`. Внутри будет JAR.
+
+## Управление
+
+1. Создай «Ядро робота» по рецепту или возьми его в творческом инвентаре в разделе ингредиентов.
+2. Используй ядро правой кнопкой мыши, чтобы создать АТОМа.
+3. Наведи прицел на своего робота и нажми **R**.
+4. Выбери режим. Поставь зарядную станцию рядом с роботом, чтобы восстановить энергию.
+
+## Текущие ограничения прототипа
+
+Добыча работает в небольшом радиусе вокруг робота и предназначена для раннего прототипа: робот ломает найденную руду и помещает соответствующие ресурсы в свой внутренний инвентарь. Полноценная система шахтёрских заданий, отдельные масляные роботы, враждебные и нейтральные NPC, генерация фабрик/свалок/арен, звук, ремонт и расширенная кастомизация запланированы для следующих этапов.
